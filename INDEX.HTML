@@ -1,0 +1,83 @@
+import cv2
+import mediapipe as mp
+import time
+
+# --- Setup MediaPipe Face Mesh ---
+mp_face_mesh = mp.solutions.face_mesh
+face_mesh = mp_face_mesh.FaceMesh(min_detection_confidence=0.5, min_tracking_confidence=0.5)
+
+# --- Game Data ---
+questions = [
+    {"q": "Purchase of goods on credit", "a": "Dr Purchases, Cr Payables", "b": "Dr Payables, Cr Purchases", "correct": "A"},
+    {"q": "Return goods to supplier", "a": "Dr Returns Out, Cr Payables", "b": "Dr Payables, Cr Returns Out", "correct": "B"},
+    {"q": "Payment to payable by cash", "a": "Dr Cash, Cr Payables", "b": "Dr Payables, Cr Cash", "correct": "B"},
+    {"q": "Cash received from customer", "a": "Dr Cash, Cr Receivables", "b": "Dr Receivables, Cr Cash", "correct": "A"},
+    {"q": "Purchase of van by cheque", "a": "Dr Motor Vehicle, Cr Bank", "b": "Dr Van, Cr Cheque", "correct": "A"},
+    {"q": "Sale of goods on credit", "a": "Dr Receivables, Cr Sales", "b": "Dr Sales, Cr Customer", "correct": "A"}
+]
+
+def run_game():
+    cap = cv2.VideoCapture(0)
+    current_q = 0
+    state = "QUESTION" # QUESTION, FEEDBACK, FINISHED
+    start_time = 0
+    user_choice = None
+    feedback_text = ""
+
+    while cap.isOpened():
+        success, image = cap.read()
+        if not success: break
+
+        image = cv2.flip(image, 1) # Mirror view
+        results = face_mesh.process(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
+        
+        h, w, _ = image.shape
+        tilt_direction = "Center"
+
+        # --- Head Tilt Logic ---
+        if results.multi_face_landmarks:
+            for face_landmarks in results.multi_face_landmarks:
+                # Using landmark 1 (nose tip) and 152 (chin) or 10 vs 152 for verticality
+                top = face_landmarks.landmark[10]
+                bottom = face_landmarks.landmark[152]
+                
+                # Calculate horizontal difference between forehead and chin
+                tilt = (top.x - bottom.x) * 100 
+                if tilt < -2: tilt_direction = "A" # Left Tilt
+                elif tilt > 2: tilt_direction = "B" # Right Tilt
+
+        # --- Game Logic Overlay ---
+        if state == "QUESTION":
+            q_data = questions[current_q]
+            cv2.putText(image, f"Q{current_q+1}: {q_data['q']}", (50, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
+            cv2.putText(image, f"<-- A: {q_data['a']}", (50, 150), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+            cv2.putText(image, f"B: {q_data['b']} -->", (w-350, 150), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+            
+            if tilt_direction in ["A", "B"]:
+                user_choice = tilt_direction
+                state = "FEEDBACK"
+                start_time = time.time()
+                is_correct = (user_choice == q_data['correct'])
+                feedback_text = "CORRECT!" if is_correct else f"INCORRECT! Correct is {q_data['correct']}"
+
+        elif state == "FEEDBACK":
+            cv2.putText(image, feedback_text, (w//4, h//2), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 255, 255), 3)
+            if time.time() - start_time > 3: # 3 second pause
+                current_q += 1
+                if current_q >= len(questions): state = "FINISHED"
+                else: state = "QUESTION"
+
+        elif state == "FINISHED":
+            cv2.putText(image, "Warm-up Complete!", (w//4, h//2), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 255, 0), 3)
+
+        # Show tilt status
+        cv2.putText(image, f"Tilt: {tilt_direction}", (w//2-50, h-50), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 0, 0), 2)
+
+        cv2.imshow('Accounting Head-Tilt Game', image)
+        if cv2.waitKey(5) & 0xFF == 27: break
+
+    cap.release()
+    cv2.destroyAllWindows()
+
+if __name__ == "__main__":
+    run_game()
